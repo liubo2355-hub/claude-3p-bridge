@@ -564,10 +564,61 @@ async fn proxy_handler(
     }
 
     if !final_body.is_empty() {
-        builder = builder.body(final_body);
+        builder = builder.body(final_body.clone());
     }
 
-    match builder.send().await {
+    let mut resp_res = builder.send().await;
+
+    // Auto-fallback: if upstream returns 400 and request had `thinking` or `output_config`
+    // (e.g. Claude Desktop's health probe sending `thinking: {type: "disabled"}` to kimi-k2.7-code),
+    // strip those optional fields and retry once transparently.
+    if let Ok(ref r) = resp_res {
+        if r.status() == reqwest::StatusCode::BAD_REQUEST {
+            if let Some(mut retry_val) = parsed_json.clone() {
+                if let Some(obj) = retry_val.as_object_mut() {
+                    let had_opt = obj.remove("thinking").is_some()
+                        | obj.remove("output_config").is_some();
+                    if had_opt {
+                        if let Ok(retry_bytes) = serde_json::to_vec(&retry_val) {
+                            let rm = reqwest::Method::from_bytes(method.as_str().as_bytes())
+                                .unwrap_or(reqwest::Method::POST);
+                            let mut rb = rt.client.request(rm, &upstream_url);
+                            for (k, v) in req_headers.iter() {
+                                let kl = k.as_str().to_lowercase();
+                                if matches!(
+                                    kl.as_str(),
+                                    "host"
+                                        | "content-length"
+                                        | "connection"
+                                        | "keep-alive"
+                                        | "transfer-encoding"
+                                        | "accept-encoding"
+                                ) {
+                                    continue;
+                                }
+                                if use_cfg_key && (kl == "authorization" || kl == "x-api-key") {
+                                    continue;
+                                }
+                                if let Ok(val_str) = v.to_str() {
+                                    rb = rb.header(k.as_str(), val_str);
+                                }
+                            }
+                            if use_cfg_key {
+                                if resolved_scheme == "x-api-key" {
+                                    rb = rb.header("x-api-key", resolved_key.as_str());
+                                } else {
+                                    rb = rb.header("authorization", format!("Bearer {}", resolved_key));
+                                }
+                            }
+                            resp_res = rb.body(retry_bytes).send().await;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    match resp_res {
         Ok(resp) => {
             let status_code = resp.status().as_u16();
             let status = StatusCode::from_u16(status_code).unwrap_or(StatusCode::BAD_GATEWAY);
