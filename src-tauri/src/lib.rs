@@ -1,5 +1,6 @@
 mod config;
 mod gateway;
+mod openai_compat;
 mod pdf;
 
 use config::{
@@ -7,8 +8,8 @@ use config::{
     restart_claude_desktop, save_config, set_autostart, BridgeConfig,
 };
 use gateway::{
-    instance_port_file, pick_free_local_port, restart_gateway, start_gateway, stop_gateway,
-    GatewayRuntime, LogEntry,
+    instance_port_file, is_port_available, pick_free_local_port, restart_gateway, start_gateway,
+    stop_gateway, GatewayRuntime, LogEntry,
 };
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -29,6 +30,9 @@ struct UiStateSnapshot {
     active_port: u16,
     claude_running: bool,
     autostart: bool,
+    total_requests: u64,
+    total_input_tokens: u64,
+    total_output_tokens: u64,
     logs: Vec<LogEntry>,
 }
 
@@ -42,6 +46,9 @@ fn get_state(state: State<AppState>) -> UiStateSnapshot {
         active_port,
         claude_running: is_claude_desktop_running(),
         autostart: is_autostart_enabled(),
+        total_requests: state.rt.total_requests.load(Ordering::Relaxed),
+        total_input_tokens: state.rt.total_input_tokens.load(Ordering::Relaxed),
+        total_output_tokens: state.rt.total_output_tokens.load(Ordering::Relaxed),
         logs: state.rt.get_logs(),
     }
 }
@@ -168,16 +175,49 @@ async fn test_connection(
     api_key: String,
     auth_scheme: String,
     target_model: String,
+    api_format: Option<String>,
 ) -> Result<String, String> {
     let started = std::time::Instant::now();
     let base = upstream_base_url.trim().trim_end_matches('/');
-    let url = format!("{base}/v1/messages");
+    let fmt = api_format
+        .unwrap_or_else(|| "anthropic".to_string())
+        .to_lowercase();
 
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(20))
         .build()
         .map_err(|e| e.to_string())?;
 
+    if fmt == "openai" {
+        let url = if base.ends_with("/chat/completions") {
+            base.to_string()
+        } else if base.ends_with("/v1") {
+            format!("{base}/chat/completions")
+        } else {
+            format!("{base}/v1/chat/completions")
+        };
+        let body = json!({
+            "model": target_model.trim(),
+            "max_tokens": 16,
+            "messages": [{"role": "user", "content": "Reply OK"}]
+        });
+        let mut req = client.post(&url).header("content-type", "application/json").json(&body);
+        if !api_key.trim().is_empty() {
+            req = req.header("Authorization", format!("Bearer {}", api_key.trim()));
+        }
+        let resp = req.send().await.map_err(|e| format!("连接失败: {e}"))?;
+        let status = resp.status();
+        let ms = started.elapsed().as_millis();
+        if !status.is_success() {
+            let txt = resp.text().await.unwrap_or_default();
+            return Err(format!("HTTP {status} ({ms}ms): {}", &txt[..txt.len().min(200)]));
+        }
+        let val: Value = resp.json().await.map_err(|e| format!("JSON 解析失败: {e}"))?;
+        let model_ret = val.get("model").and_then(|v| v.as_str()).unwrap_or(target_model.as_str());
+        return Ok(format!("OpenAI 接口连通成功！模型：{model_ret}（{ms}ms）"));
+    }
+
+    let url = format!("{base}/v1/messages");
     let body = json!({
         "model": target_model.trim(),
         "max_tokens": 16,
@@ -253,14 +293,22 @@ pub fn run() {
         return;
     }
 
-    // 2. Auto-pick a fresh free local port on every launch & sync Claude Desktop 3P config
+    // 2. Smart port reuse: keep previous port if free (zero Claude Desktop disconnect);
+    //    only pick a new free port if occupied, and auto-sync + restart Claude Desktop if changed.
     let mut cfg = load_config();
-    if let Ok(free_port) = pick_free_local_port() {
-        cfg.listen_port = free_port;
-        let _ = save_config(&cfg);
-        let _ = apply_to_claude_desktop(&cfg);
+    if !is_port_available(cfg.listen_port) {
+        if let Ok(free_port) = pick_free_local_port() {
+            cfg.listen_port = free_port;
+            let _ = save_config(&cfg);
+            let _ = apply_to_claude_desktop(&cfg);
+            if is_claude_desktop_running() {
+                let _ = restart_claude_desktop();
+            }
+        }
     }
 
+    let tray_port = cfg.listen_port;
+    let tray_provider = cfg.provider_name.clone();
     let rt = GatewayRuntime::new(cfg);
     let rt_boot = rt.clone();
     let start_minimized = std::env::args().any(|a| a == "--minimized");
@@ -275,12 +323,19 @@ pub fn run() {
                 let _ = start_gateway(rt_bg).await;
             });
 
-            // Build native system tray
+            // Build native system tray with live port & provider status
+            let status_i = MenuItem::with_id(
+                app,
+                "status_info",
+                format!("网关 127.0.0.1:{tray_port} · {tray_provider}"),
+                false,
+                None::<&str>,
+            )?;
             let show_i = MenuItem::with_id(app, "show", "显示主窗口", true, None::<&str>)?;
             let restart_i =
                 MenuItem::with_id(app, "restart_claude", "重启 Claude Desktop", true, None::<&str>)?;
             let quit_i = MenuItem::with_id(app, "quit", "彻底退出（停止网关）", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show_i, &restart_i, &quit_i])?;
+            let menu = Menu::with_items(app, &[&status_i, &show_i, &restart_i, &quit_i])?;
 
             let _tray = TrayIconBuilder::new()
                 .icon(app.default_window_icon().unwrap().clone())

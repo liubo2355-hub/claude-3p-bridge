@@ -13,10 +13,16 @@ pub struct ApiProvider {
     pub api_key: String,
     #[serde(default = "default_bearer")]
     pub auth_scheme: String, // "bearer" | "x-api-key"
+    #[serde(default = "default_anthropic")]
+    pub api_format: String, // "anthropic" | "openai"
 }
 
 fn default_bearer() -> String {
     "bearer".to_string()
+}
+
+fn default_anthropic() -> String {
+    "anthropic".to_string()
 }
 
 fn default_true() -> bool {
@@ -86,6 +92,7 @@ impl Default for BridgeConfig {
                     base_url: "https://api.moonshot.cn/anthropic".to_string(),
                     api_key: String::new(),
                     auth_scheme: "bearer".to_string(),
+                    api_format: "anthropic".to_string(),
                 },
                 ApiProvider {
                     id: "deepseek".to_string(),
@@ -93,6 +100,7 @@ impl Default for BridgeConfig {
                     base_url: "https://api.deepseek.com/anthropic".to_string(),
                     api_key: String::new(),
                     auth_scheme: "bearer".to_string(),
+                    api_format: "anthropic".to_string(),
                 },
             ],
             routes: vec![
@@ -145,6 +153,7 @@ impl BridgeConfig {
                 } else {
                     self.auth_scheme.trim().to_string()
                 },
+                api_format: "anthropic".to_string(),
             });
             self.providers.push(ApiProvider {
                 id: "deepseek".to_string(),
@@ -152,6 +161,7 @@ impl BridgeConfig {
                 base_url: "https://api.deepseek.com/anthropic".to_string(),
                 api_key: String::new(),
                 auth_scheme: "bearer".to_string(),
+                api_format: "anthropic".to_string(),
             });
         }
         let default_pid = self.providers[0].id.clone();

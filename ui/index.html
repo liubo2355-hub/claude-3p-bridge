@@ -224,7 +224,7 @@
       <div class="brand-dot">3P</div>
       <div>
         <div class="brand-title">Claude 3P Bridge</div>
-        <div class="brand-sub">Rust 内核网关 v0.1</div>
+        <div class="brand-sub">Rust 内核网关 v0.2</div>
       </div>
     </div>
 
@@ -332,21 +332,35 @@
       <section class="tab-pane" id="tab-logs">
         <div class="page-head">
           <div>
-            <h1>实时转发日志</h1>
-            <p class="subtitle">显示本地 Rust 网关最近 120 条请求、模型映射、状态码与耗时。</p>
+            <h1>实时转发日志与用量</h1>
+            <p class="subtitle">显示本次启动以来的请求统计、Token 消耗以及最近 150 条转发明细。</p>
           </div>
-          <button class="btn btn-sm" onclick="onClearLogs()">清空日志</button>
+          <button class="btn btn-sm" onclick="onClearLogs()">清空日志与统计</button>
+        </div>
+        <div class="grid-2" style="grid-template-columns:repeat(3,1fr);margin-bottom:14px;">
+          <div class="card" style="margin-bottom:0;padding:12px 15px;">
+            <div style="font-size:11.5px;color:var(--text-3);">累计请求</div>
+            <div style="font-size:20px;font-weight:700;font-family:var(--mono);margin-top:2px;" id="statReqs">0</div>
+          </div>
+          <div class="card" style="margin-bottom:0;padding:12px 15px;">
+            <div style="font-size:11.5px;color:var(--text-3);">输入 Tokens</div>
+            <div style="font-size:20px;font-weight:700;font-family:var(--mono);margin-top:2px;" id="statInTok">0</div>
+          </div>
+          <div class="card" style="margin-bottom:0;padding:12px 15px;">
+            <div style="font-size:11.5px;color:var(--text-3);">输出 Tokens</div>
+            <div style="font-size:20px;font-weight:700;font-family:var(--mono);margin-top:2px;" id="statOutTok">0</div>
+          </div>
         </div>
         <div class="card" style="padding:12px 14px;">
           <table class="log-table">
             <thead>
               <tr>
-                <th style="width:68px;">时间</th>
-                <th style="width:52px;">方法</th>
-                <th>路径</th>
+                <th style="width:66px;">时间</th>
+                <th style="width:46px;">方法</th>
                 <th>路由 → 目标模型</th>
-                <th style="width:54px;">状态</th>
-                <th style="width:68px;">耗时</th>
+                <th style="width:48px;">状态</th>
+                <th style="width:64px;">耗时</th>
+                <th style="width:92px;">Tokens</th>
                 <th>备注</th>
               </tr>
             </thead>
@@ -376,20 +390,27 @@
           <button class="chip" onclick="fillPreset('moonshot_cn')">Moonshot 国内</button>
           <button class="chip" onclick="fillPreset('moonshot_ai')">Moonshot 国际</button>
           <button class="chip" onclick="fillPreset('deepseek')">DeepSeek</button>
-          <button class="chip" onclick="fillPreset('openrouter')">OpenRouter</button>
+          <button class="chip" onclick="fillPreset('siliconflow')">硅基流动 (OpenAI)</button>
+          <button class="chip" onclick="fillPreset('ollama')">Ollama 本地 (OpenAI)</button>
         </div>
 
         <div class="grid-2">
           <div class="field">
             <label>供应商名称</label>
-            <input class="input" id="mName" placeholder="如 Moonshot Kimi / DeepSeek" />
+            <input class="input" id="mName" placeholder="如 Moonshot Kimi / DeepSeek / Ollama" />
           </div>
           <div class="field">
-            <label>鉴权方式</label>
-            <select class="select" id="mAuth">
-              <option value="bearer">Bearer Token</option>
-              <option value="x-api-key">x-api-key</option>
-            </select>
+            <label>接口协议 & 鉴权方式</label>
+            <div class="input-row">
+              <select class="select" id="mFormat" style="flex:1.2;">
+                <option value="anthropic">Anthropic 兼容</option>
+                <option value="openai">OpenAI 兼容（自动转）</option>
+              </select>
+              <select class="select" id="mAuth" style="flex:0.9;">
+                <option value="bearer">Bearer</option>
+                <option value="x-api-key">x-api-key</option>
+              </select>
+            </div>
           </div>
         </div>
 
@@ -495,7 +516,8 @@ function renderProviders() {
           <div class="prov-top">
             <span class="prov-name">${esc(p.name || p.id)}</span>
             ${isActive ? `<span class="badge-on">使用中（${activeRoutes.length} 个模型）</span>` : '<span class="badge-off">未启用</span>'}
-            ${!hasKey ? '<span class="pill err">未填 API Key</span>' : ''}
+            <span class="badge-off">${(p.api_format || 'anthropic') === 'openai' ? 'OpenAI 转接' : 'Anthropic'}</span>
+            ${!hasKey && (p.api_format || 'anthropic') !== 'openai' ? '<span class="pill err">未填 API Key</span>' : ''}
           </div>
           <div class="prov-url">${esc(p.base_url || '未配置 URL')}</div>
           <div class="prov-models">${modelsHtml}</div>
@@ -599,6 +621,7 @@ function openProviderModal(idx) {
     document.getElementById('mUrl').value = p.base_url || '';
     document.getElementById('mKey').value = p.api_key || '';
     document.getElementById('mAuth').value = p.auth_scheme || 'bearer';
+    document.getElementById('mFormat').value = p.api_format || 'anthropic';
     const pRoutes = appConfig.routes.filter(r => r.provider_id === p.id);
     renderModalModels(pRoutes.length ? pRoutes : [{ target_model: '', label: '' }]);
   } else {
@@ -607,6 +630,7 @@ function openProviderModal(idx) {
     document.getElementById('mUrl').value = '';
     document.getElementById('mKey').value = '';
     document.getElementById('mAuth').value = 'bearer';
+    document.getElementById('mFormat').value = 'anthropic';
     renderModalModels([{ target_model: '', label: '' }]);
   }
   document.getElementById('mKey').type = 'password';
@@ -622,25 +646,35 @@ function fillPreset(kind) {
     document.getElementById('mName').value = 'Moonshot Kimi (国内站)';
     document.getElementById('mUrl').value = 'https://api.moonshot.cn/anthropic';
     document.getElementById('mAuth').value = 'bearer';
+    document.getElementById('mFormat').value = 'anthropic';
     renderModalModels([{ target_model: 'kimi-k3.2-flash', label: 'Kimi 3.2 Flash' }]);
   } else if (kind === 'moonshot_ai') {
     document.getElementById('mName').value = 'Moonshot Kimi (国际站)';
     document.getElementById('mUrl').value = 'https://api.moonshot.ai/anthropic';
     document.getElementById('mAuth').value = 'bearer';
+    document.getElementById('mFormat').value = 'anthropic';
     renderModalModels([{ target_model: 'kimi-k3.2-flash', label: 'Kimi 3.2 Flash' }]);
   } else if (kind === 'deepseek') {
     document.getElementById('mName').value = 'DeepSeek';
     document.getElementById('mUrl').value = 'https://api.deepseek.com/anthropic';
     document.getElementById('mAuth').value = 'bearer';
+    document.getElementById('mFormat').value = 'anthropic';
     renderModalModels([
       { target_model: 'deepseek-chat', label: 'DeepSeek Chat' },
       { target_model: 'deepseek-reasoner', label: 'DeepSeek Reasoner' },
     ]);
-  } else if (kind === 'openrouter') {
-    document.getElementById('mName').value = 'OpenRouter';
-    document.getElementById('mUrl').value = 'https://openrouter.ai/api';
+  } else if (kind === 'siliconflow') {
+    document.getElementById('mName').value = '硅基流动';
+    document.getElementById('mUrl').value = 'https://api.siliconflow.cn/v1';
     document.getElementById('mAuth').value = 'bearer';
-    renderModalModels([{ target_model: '', label: '' }]);
+    document.getElementById('mFormat').value = 'openai';
+    renderModalModels([{ target_model: 'deepseek-ai/DeepSeek-V3', label: 'SF DeepSeek-V3' }]);
+  } else if (kind === 'ollama') {
+    document.getElementById('mName').value = 'Ollama 本地';
+    document.getElementById('mUrl').value = 'http://127.0.0.1:11434/v1';
+    document.getElementById('mAuth').value = 'bearer';
+    document.getElementById('mFormat').value = 'openai';
+    renderModalModels([{ target_model: 'qwen2.5:14b', label: 'Ollama Qwen2.5' }]);
   }
 }
 
@@ -705,13 +739,14 @@ async function testModalProvider() {
   const url = document.getElementById('mUrl').value.trim();
   const key = document.getElementById('mKey').value.trim();
   const auth = document.getElementById('mAuth').value;
+  const fmt = document.getElementById('mFormat').value;
   const firstId = (document.querySelector('#mModelsList .m-id')?.value || '').trim();
-  if (!url || !key || !firstId) { setToast('请先填好 URL、API Key 和至少一个模型 ID', 'err'); return; }
+  if (!url || !firstId) { setToast('请先填好 URL 和至少一个模型 ID', 'err'); return; }
   const btn = document.getElementById('mTestBtn');
   btn.disabled = true;
-  setToast(`正在测试 ${firstId}…`);
+  setToast(`正在测试 ${firstId} (${fmt})…`);
   try {
-    const msg = await invoke('test_connection', { upstreamBaseUrl: url, apiKey: key, authScheme: auth, targetModel: firstId });
+    const msg = await invoke('test_connection', { upstreamBaseUrl: url, apiKey: key, authScheme: auth, targetModel: firstId, apiFormat: fmt });
     setToast(msg, 'ok');
   } catch (e) {
     setToast('测试失败：' + e, 'err');
@@ -725,6 +760,7 @@ async function saveProviderModal() {
   const url = document.getElementById('mUrl').value.trim();
   const key = document.getElementById('mKey').value.trim();
   const auth = document.getElementById('mAuth').value;
+  const fmt = document.getElementById('mFormat').value;
   if (!name || !url) { setToast('请填写供应商名称和 Base URL', 'err'); return; }
 
   const models = [];
@@ -739,11 +775,11 @@ async function saveProviderModal() {
   if (editingProvIdx >= 0) {
     pid = appConfig.providers[editingProvIdx].id;
     wasEnabled = appConfig.routes.some(r => r.provider_id === pid && r.enabled);
-    appConfig.providers[editingProvIdx] = { id: pid, name, base_url: url, api_key: key, auth_scheme: auth };
+    appConfig.providers[editingProvIdx] = { id: pid, name, base_url: url, api_key: key, auth_scheme: auth, api_format: fmt };
     appConfig.routes = appConfig.routes.filter(r => r.provider_id !== pid);
   } else {
     pid = 'prov_' + Date.now().toString(36);
-    appConfig.providers.push({ id: pid, name, base_url: url, api_key: key, auth_scheme: auth });
+    appConfig.providers.push({ id: pid, name, base_url: url, api_key: key, auth_scheme: auth, api_format: fmt });
   }
 
   for (const m of models) {
@@ -816,10 +852,10 @@ function renderLogs(logs) {
     <tr>
       <td>${esc(l.time)}</td>
       <td>${esc(l.method)}</td>
-      <td style="max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(l.path)}</td>
       <td>${esc(l.requested_model)} → <b>${esc(l.target_model)}</b></td>
       <td class="${l.status >= 200 && l.status < 300 ? 'code-ok' : 'code-err'}">${l.status}</td>
       <td>${l.latency_ms} ms</td>
+      <td>${(l.input_tokens || l.output_tokens) ? `${l.input_tokens}/${l.output_tokens}` : '-'}</td>
       <td>${esc(l.note)}</td>
     </tr>
   `).join('');
@@ -840,6 +876,9 @@ async function refreshState(populate = true) {
     clEl.textContent = st.claude_running ? '运行中' : '未启动';
     clEl.className = 'pill ' + (st.claude_running ? 'ok' : 'err');
     document.getElementById('chkAutostart').checked = !!st.autostart;
+    document.getElementById('statReqs').textContent = (st.total_requests || 0).toLocaleString();
+    document.getElementById('statInTok').textContent = (st.total_input_tokens || 0).toLocaleString();
+    document.getElementById('statOutTok').textContent = (st.total_output_tokens || 0).toLocaleString();
     renderLogs(st.logs);
 
     if (populate) {
