@@ -13,6 +13,7 @@ use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::Instant;
+use tauri::{AppHandle, Manager};
 use tokio::sync::{oneshot, Mutex};
 
 const MAX_LOGS: usize = 120;
@@ -34,8 +35,10 @@ pub struct GatewayRuntime {
     pub logs: RwLock<VecDeque<LogEntry>>,
     pub client: reqwest::Client,
     pub running: AtomicBool,
+    pub manually_stopped: AtomicBool,
     pub active_port: RwLock<u16>,
     pub shutdown_tx: Mutex<Option<oneshot::Sender<()>>>,
+    pub app_handle: RwLock<Option<AppHandle>>,
 }
 
 impl GatewayRuntime {
@@ -50,9 +53,17 @@ impl GatewayRuntime {
             logs: RwLock::new(VecDeque::with_capacity(MAX_LOGS)),
             client,
             running: AtomicBool::new(false),
+            manually_stopped: AtomicBool::new(false),
             active_port: RwLock::new(port),
             shutdown_tx: Mutex::new(None),
+            app_handle: RwLock::new(None),
         })
+    }
+
+    pub fn set_app_handle(&self, handle: AppHandle) {
+        if let Ok(mut g) = self.app_handle.write() {
+            *g = Some(handle);
+        }
     }
 
     pub fn push_log(&self, entry: LogEntry) {
@@ -78,12 +89,27 @@ impl GatewayRuntime {
     }
 }
 
+pub fn instance_port_file() -> std::path::PathBuf {
+    crate::config::claude_3p_dir().join("bridge_instance.port")
+}
+
+pub fn pick_free_local_port() -> Result<u16, String> {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0")
+        .map_err(|e| format!("无法获取空闲端口: {e}"))?;
+    let port = listener
+        .local_addr()
+        .map_err(|e| format!("读取端口失败: {e}"))?
+        .port();
+    Ok(port)
+}
+
 pub async fn start_gateway(rt: Arc<GatewayRuntime>) -> Result<u16, String> {
     if rt.running.load(Ordering::SeqCst) {
         let port = *rt.active_port.read().unwrap();
         return Ok(port);
     }
 
+    rt.manually_stopped.store(false, Ordering::SeqCst);
     let port = rt.config.read().unwrap().listen_port;
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     let listener = tokio::net::TcpListener::bind(addr)
@@ -97,23 +123,65 @@ pub async fn start_gateway(rt: Arc<GatewayRuntime>) -> Result<u16, String> {
     }
     *rt.active_port.write().unwrap() = port;
     rt.running.store(true, Ordering::SeqCst);
-
-    let app = Router::new()
-        .route("/health", get(health_handler))
-        .route("/", get(health_handler))
-        .route("/v1/models", get(models_handler))
-        .route("/models", get(models_handler))
-        .fallback(any(proxy_handler))
-        .with_state(rt.clone());
+    let _ = std::fs::write(instance_port_file(), port.to_string());
 
     let rt_task = rt.clone();
     tokio::spawn(async move {
-        let _ = axum::serve(listener, app)
-            .with_graceful_shutdown(async move {
-                let _ = rx.await;
-            })
-            .await;
-        rt_task.running.store(false, Ordering::SeqCst);
+        let mut current_listener = Some(listener);
+        let mut current_rx = Some(rx);
+        loop {
+            let l = match current_listener.take() {
+                Some(l) => l,
+                None => {
+                    let p = rt_task.config.read().unwrap().listen_port;
+                    let a = SocketAddr::from(([127, 0, 0, 1], p));
+                    match tokio::net::TcpListener::bind(a).await {
+                        Ok(l) => {
+                            *rt_task.active_port.write().unwrap() = p;
+                            rt_task.running.store(true, Ordering::SeqCst);
+                            let _ = std::fs::write(instance_port_file(), p.to_string());
+                            l
+                        }
+                        Err(_) => {
+                            if rt_task.manually_stopped.load(Ordering::SeqCst) {
+                                break;
+                            }
+                            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                            continue;
+                        }
+                    }
+                }
+            };
+            let rx_now = match current_rx.take() {
+                Some(r) => r,
+                None => {
+                    let (ntx, nrx) = oneshot::channel::<()>();
+                    let mut guard = rt_task.shutdown_tx.lock().await;
+                    *guard = Some(ntx);
+                    nrx
+                }
+            };
+            let router = Router::new()
+                .route("/health", get(health_handler))
+                .route("/", get(health_handler))
+                .route("/__focus", axum::routing::post(focus_handler))
+                .route("/v1/models", get(models_handler))
+                .route("/models", get(models_handler))
+                .fallback(any(proxy_handler))
+                .with_state(rt_task.clone());
+
+            let _ = axum::serve(l, router)
+                .with_graceful_shutdown(async move {
+                    let _ = rx_now.await;
+                })
+                .await;
+            rt_task.running.store(false, Ordering::SeqCst);
+
+            if rt_task.manually_stopped.load(Ordering::SeqCst) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        }
     });
 
     rt.push_log(LogEntry {
@@ -131,6 +199,7 @@ pub async fn start_gateway(rt: Arc<GatewayRuntime>) -> Result<u16, String> {
 }
 
 pub async fn stop_gateway(rt: Arc<GatewayRuntime>) {
+    rt.manually_stopped.store(true, Ordering::SeqCst);
     let tx_opt = {
         let mut guard = rt.shutdown_tx.lock().await;
         guard.take()
@@ -140,6 +209,19 @@ pub async fn stop_gateway(rt: Arc<GatewayRuntime>) {
     }
     rt.running.store(false, Ordering::SeqCst);
     tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+}
+
+async fn focus_handler(State(rt): State<Arc<GatewayRuntime>>) -> Json<Value> {
+    if let Ok(guard) = rt.app_handle.read() {
+        if let Some(app) = guard.as_ref() {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+        }
+    }
+    Json(json!({ "ok": true, "focused": true }))
 }
 
 pub async fn restart_gateway(rt: Arc<GatewayRuntime>) -> Result<u16, String> {

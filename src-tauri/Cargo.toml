@@ -1,6 +1,6 @@
 [package]
 name = "claude-3p-bridge"
-version = "0.1.0"
+version = "0.1.1"
 description = "Rust-powered Claude Desktop 3P Gateway & Model Manager"
 authors = ["Ivan"]
 edition = "2021"

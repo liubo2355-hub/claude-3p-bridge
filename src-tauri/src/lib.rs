@@ -6,7 +6,10 @@ use config::{
     apply_to_claude_desktop, is_autostart_enabled, is_claude_desktop_running, load_config,
     restart_claude_desktop, save_config, set_autostart, BridgeConfig,
 };
-use gateway::{restart_gateway, start_gateway, stop_gateway, GatewayRuntime, LogEntry};
+use gateway::{
+    instance_port_file, pick_free_local_port, restart_gateway, start_gateway, stop_gateway,
+    GatewayRuntime, LogEntry,
+};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::sync::atomic::Ordering;
@@ -208,9 +211,56 @@ async fn test_connection(
     Ok(format!("连通成功！返回模型：{model_ret}（耗时 {ms}ms）"))
 }
 
+fn try_focus_existing_instance() -> bool {
+    let port_str = match std::fs::read_to_string(instance_port_file()) {
+        Ok(s) => s.trim().to_string(),
+        Err(_) => return false,
+    };
+    let port: u16 = match port_str.parse() {
+        Ok(p) if p >= 1024 => p,
+        _ => return false,
+    };
+    // Quick synchronous HTTP POST to /__focus on the already-running instance
+    use std::io::{Read, Write};
+    use std::net::{SocketAddr, TcpStream};
+    use std::time::Duration;
+
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let mut stream = match TcpStream::connect_timeout(&addr, Duration::from_millis(350)) {
+        Ok(s) => s,
+        Err(_) => return false,
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
+    let req = format!(
+        "POST /__focus HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    );
+    if stream.write_all(req.as_bytes()).is_err() {
+        return false;
+    }
+    let mut buf = [0u8; 128];
+    if let Ok(n) = stream.read(&mut buf) {
+        let resp = String::from_utf8_lossy(&buf[..n]);
+        return resp.contains("200");
+    }
+    false
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let cfg = load_config();
+    // 1. Single-instance guard: if already running, wake up existing window and exit immediately
+    if try_focus_existing_instance() {
+        return;
+    }
+
+    // 2. Auto-pick a fresh free local port on every launch & sync Claude Desktop 3P config
+    let mut cfg = load_config();
+    if let Ok(free_port) = pick_free_local_port() {
+        cfg.listen_port = free_port;
+        let _ = save_config(&cfg);
+        let _ = apply_to_claude_desktop(&cfg);
+    }
+
     let rt = GatewayRuntime::new(cfg);
     let rt_boot = rt.clone();
     let start_minimized = std::env::args().any(|a| a == "--minimized");
@@ -218,6 +268,7 @@ pub fn run() {
     tauri::Builder::default()
         .manage(AppState { rt })
         .setup(move |app| {
+            rt_boot.set_app_handle(app.handle().clone());
             // Start Rust Axum gateway immediately on app boot
             let rt_bg = rt_boot.clone();
             tauri::async_runtime::spawn(async move {
