@@ -1,0 +1,7 @@
+src-tauri/target/
+*.exe
+*.dll
+*.log
+*.bak
+.DS_Store
+Thumbs.db

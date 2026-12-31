@@ -1,0 +1,885 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Claude 3P Bridge</title>
+<style>
+  :root {
+    --bg: #f6f5f1;
+    --panel: #ffffff;
+    --sidebar: #efede7;
+    --border: #e3dfd6;
+    --text: #1c1b18;
+    --text-2: #5e5a52;
+    --text-3: #8c877d;
+    --accent: #d97757;
+    --accent-hover: #c56647;
+    --ok: #15803d;
+    --ok-bg: #dcfce7;
+    --err: #b91c1c;
+    --err-bg: #fee2e2;
+    --mono: "Cascadia Code", "Consolas", monospace;
+    --sans: "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: var(--sans);
+    background: var(--bg);
+    color: var(--text);
+    height: 100vh;
+    display: flex;
+    overflow: hidden;
+    user-select: none;
+  }
+  .sidebar {
+    width: 214px;
+    background: var(--sidebar);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    padding: 18px 12px;
+    gap: 6px;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; padding: 4px 8px 14px; }
+  .brand-dot {
+    width: 32px; height: 32px; border-radius: 9px;
+    background: var(--accent); color: #fff; font-weight: 700; font-size: 14px;
+    display: grid; place-items: center;
+  }
+  .brand-title { font-weight: 700; font-size: 15px; line-height: 1.2; }
+  .brand-sub { font-size: 11px; color: var(--text-3); }
+  .nav-btn {
+    border: none; background: transparent; color: var(--text-2);
+    text-align: left; padding: 9px 12px; border-radius: 8px;
+    font-size: 13.5px; font-weight: 500; cursor: pointer;
+    display: flex; align-items: center; gap: 9px;
+    transition: background .12s, color .12s;
+  }
+  .nav-btn:hover { background: rgba(0,0,0,.045); color: var(--text); }
+  .nav-btn.active { background: var(--panel); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,.06); font-weight: 600; }
+
+  .status-box {
+    margin-top: auto; background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 11px 12px; font-size: 12px;
+    display: flex; flex-direction: column; gap: 7px;
+  }
+  .status-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .pill { font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 999px; }
+  .pill.ok { background: var(--ok-bg); color: var(--ok); }
+  .pill.err { background: var(--err-bg); color: var(--err); }
+
+  .main { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+  .content { flex: 1; overflow-y: auto; padding: 22px 26px; }
+  .tab-pane { display: none; max-width: 780px; }
+  .tab-pane.active { display: block; }
+
+  .page-head {
+    display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+    margin-bottom: 16px;
+  }
+  h1 { font-size: 19px; font-weight: 700; margin-bottom: 4px; }
+  .subtitle { font-size: 12.5px; color: var(--text-2); }
+
+  /* CC-Switch Style Provider Cards */
+  .provider-grid {
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+  }
+  .prov-card {
+    background: var(--panel);
+    border: 1.5px solid var(--border);
+    border-radius: 12px;
+    padding: 15px 18px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    transition: border-color .15s, box-shadow .15s;
+  }
+  .prov-card:hover { border-color: #cfc9bc; }
+  .prov-card.active {
+    border-color: var(--accent);
+    box-shadow: 0 2px 10px rgba(217, 119, 87, 0.12);
+  }
+  .prov-info { min-width: 0; flex: 1; }
+  .prov-top { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; flex-wrap: wrap; }
+  .prov-name { font-size: 15px; font-weight: 700; }
+  .badge-on {
+    font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px;
+    background: var(--ok-bg); color: var(--ok);
+  }
+  .badge-off {
+    font-size: 11px; font-weight: 500; padding: 2px 8px; border-radius: 999px;
+    background: #f0ede6; color: var(--text-3);
+  }
+  .prov-url {
+    font-family: var(--mono); font-size: 12px; color: var(--text-2);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    margin-bottom: 7px;
+  }
+  .prov-models { display: flex; flex-wrap: wrap; gap: 5px; }
+  .m-pill {
+    font-family: var(--mono); font-size: 11px; padding: 2px 7px; border-radius: 6px;
+    background: #f5f3ee; border: 1px solid var(--border); color: var(--text-2);
+  }
+  .prov-actions { display: flex; align-items: center; gap: 7px; flex-shrink: 0; }
+
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 16px 18px; margin-bottom: 14px;
+  }
+  .card-title {
+    font-size: 13.5px; font-weight: 650; margin-bottom: 12px;
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .field { display: flex; flex-direction: column; gap: 5px; margin-bottom: 11px; }
+  .field label { font-size: 12px; font-weight: 600; color: var(--text-2); }
+  .input, .select {
+    width: 100%; padding: 8px 10px; border: 1px solid var(--border);
+    border-radius: 8px; font-size: 13px; font-family: var(--sans);
+    background: #fff; color: var(--text); outline: none;
+  }
+  .input.mono { font-family: var(--mono); font-size: 12.5px; }
+  .input:focus, .select:focus { border-color: var(--accent); }
+  .input-row { display: flex; gap: 6px; }
+
+  .btn {
+    border: 1px solid var(--border); background: #fff; color: var(--text);
+    padding: 7px 13px; border-radius: 8px; font-size: 13px; font-weight: 500;
+    cursor: pointer; white-space: nowrap; transition: all .12s;
+  }
+  .btn:hover { background: #f3f1ec; }
+  .btn:disabled { opacity: .55; cursor: not-allowed; }
+  .btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  .btn-primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+  .btn-ok { background: var(--ok); border-color: var(--ok); color: #fff; font-weight: 600; }
+  .btn-sm { padding: 5px 10px; font-size: 12px; }
+
+  .presets { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+  .chip {
+    border: 1px solid var(--border); background: var(--bg); color: var(--text-2);
+    border-radius: 999px; padding: 4px 10px; font-size: 12px; cursor: pointer;
+  }
+  .chip:hover { border-color: var(--accent); color: var(--accent); }
+
+  .footer-bar {
+    border-top: 1px solid var(--border); background: var(--panel);
+    padding: 12px 26px; display: flex; align-items: center;
+    justify-content: space-between; gap: 10px;
+  }
+  .toast { font-size: 12.5px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+  .toast.ok { color: var(--ok); font-weight: 500; }
+  .toast.err { color: var(--err); font-weight: 500; }
+
+  .switch-row {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 9px 0; border-bottom: 1px solid #f0ede6;
+  }
+  .switch-row:last-child { border-bottom: none; }
+  .switch-desc { font-size: 12px; color: var(--text-3); margin-top: 2px; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th { text-align: left; font-size: 11.5px; color: var(--text-3); font-weight: 600; padding: 6px; border-bottom: 1px solid var(--border); }
+  td { padding: 6px; border-bottom: 1px solid #f0ede6; vertical-align: middle; }
+  tr:last-child td { border-bottom: none; }
+  .log-table { font-family: var(--mono); font-size: 11.5px; }
+  .code-ok { color: var(--ok); font-weight: 700; }
+  .code-err { color: var(--err); font-weight: 700; }
+
+  /* Modal */
+  .modal-bg {
+    position: fixed; inset: 0; background: rgba(20,18,15,.42);
+    display: none; align-items: center; justify-content: center; z-index: 99;
+  }
+  .modal-bg.open { display: flex; }
+  .modal {
+    background: var(--panel); border-radius: 14px; width: 600px; max-width: 92vw;
+    max-height: 86vh; display: flex; flex-direction: column;
+    box-shadow: 0 20px 50px rgba(0,0,0,.22); overflow: hidden;
+  }
+  .modal-head {
+    padding: 15px 20px; border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between;
+    font-weight: 700; font-size: 15px;
+  }
+  .modal-body { padding: 16px 20px; overflow-y: auto; flex: 1; }
+  .modal-foot {
+    padding: 12px 20px; border-top: 1px solid var(--border);
+    display: flex; justify-content: flex-end; gap: 8px; background: #faf9f6;
+  }
+  .upstream-models { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+  .model-tag {
+    font-family: var(--mono); font-size: 11.5px; padding: 3px 8px;
+    background: #f3f1ec; border: 1px solid var(--border); border-radius: 6px; cursor: pointer;
+  }
+  .model-tag:hover { border-color: var(--accent); color: var(--accent); }
+</style>
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-dot">3P</div>
+      <div>
+        <div class="brand-title">Claude 3P Bridge</div>
+        <div class="brand-sub">Rust 内核网关 v0.1</div>
+      </div>
+    </div>
+
+    <button class="nav-btn active" onclick="switchTab('providers', this)">供应商切换</button>
+    <button class="nav-btn" onclick="switchTab('advanced', this)">PDF 与系统设置</button>
+    <button class="nav-btn" onclick="switchTab('logs', this)">实时转发日志</button>
+
+    <div class="status-box">
+      <div class="status-row">
+        <span>Rust 网关</span>
+        <span class="pill ok" id="stGateway">运行中</span>
+      </div>
+      <div class="status-row">
+        <span>监听端口</span>
+        <span style="font-family:var(--mono);font-size:11.5px;" id="stPort">127.0.0.1:18789</span>
+      </div>
+      <div class="status-row">
+        <span>Claude Desktop</span>
+        <span class="pill ok" id="stClaude">运行中</span>
+      </div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <div class="content">
+      <!-- TAB 1: CC-Switch Style Provider Cards -->
+      <section class="tab-pane active" id="tab-providers">
+        <div class="page-head">
+          <div>
+            <h1>API 供应商配置</h1>
+            <p class="subtitle">像 CC-Switch 一样一键切换供应商；点「使用」独享该厂商，或点「混用」同时挂进 Claude Desktop 下拉框。</p>
+          </div>
+          <button class="btn btn-primary" onclick="openProviderModal(-1)">+ 添加供应商</button>
+        </div>
+
+        <div class="provider-grid" id="providerGrid"></div>
+      </section>
+
+      <!-- TAB 2: PDF & System -->
+      <section class="tab-pane" id="tab-advanced">
+        <div class="page-head">
+          <div>
+            <h1>PDF 解析与系统设置</h1>
+            <p class="subtitle">Rust 内核自动拦截 Claude Desktop 的 PDF 附件并转换，解决上游接口 400 拒收问题。</p>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title"><span>本地网关端口（可自定义）</span></div>
+          <div class="field" style="margin-bottom:4px;">
+            <label>监听端口（1024–65535，修改后会自动同步 Claude Desktop 3P 配置并重启）</label>
+            <div class="input-row">
+              <input class="input mono" id="listenPort" type="number" min="1024" max="65535" value="18789" style="max-width:160px;" />
+              <button class="btn btn-sm" onclick="onPickFreePort()">自动选空闲端口</button>
+              <button class="btn btn-primary btn-sm" id="btnApplyPort" onclick="onApplyPort()">应用端口并重启 Claude Desktop</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title"><span>PDF 附件处理策略</span></div>
+          <div class="grid-2">
+            <div class="field" style="margin-bottom:0;">
+              <label>PDF 转换模式</label>
+              <select class="select" id="pdfMode" onchange="saveAdvancedSettings()">
+                <option value="text_and_images">图文双送（全文文本 + 高清渲染图，推荐）</option>
+                <option value="text_only">仅纯 Rust 提取文本（零外部依赖、最省 Token）</option>
+                <option value="passthrough">原样透传（仅适用于原生支持 PDF 的上游）</option>
+              </select>
+            </div>
+            <div class="field" style="margin-bottom:0;">
+              <label>单份 PDF 最多渲染图像页数</label>
+              <input class="input mono" id="pdfMaxPages" type="number" min="1" max="100" value="12" onchange="saveAdvancedSettings()" />
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title"><span>常驻与控制</span></div>
+          <div class="switch-row">
+            <div>
+              <div style="font-weight:600;font-size:13px;">开机静默自启（最小化到系统托盘）</div>
+              <div class="switch-desc">登录 Windows 时自动拉起 Rust 网关，无需每次手动打开本程序。</div>
+            </div>
+            <input type="checkbox" id="chkAutostart" style="width:18px;height:18px;cursor:pointer;" onchange="onToggleAutostart(this.checked)" />
+          </div>
+          <div class="switch-row">
+            <div>
+              <div style="font-weight:600;font-size:13px;">Rust 本地流式网关</div>
+              <div class="switch-desc">关闭窗口时会自动最小化到右下角托盘继续运行，彻底退出请右键托盘图标。</div>
+            </div>
+            <button class="btn btn-sm" id="btnToggleGw" onclick="onToggleGateway()">停止网关</button>
+          </div>
+          <div class="switch-row">
+            <div>
+              <div style="font-weight:600;font-size:13px;">Claude Desktop 控制</div>
+              <div class="switch-desc">切换供应商或增删模型后会自动重启 Claude Desktop，也可手动重启。</div>
+            </div>
+            <button class="btn btn-sm" onclick="onRestartClaude()">立即重启 Claude Desktop</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: Live Logs -->
+      <section class="tab-pane" id="tab-logs">
+        <div class="page-head">
+          <div>
+            <h1>实时转发日志</h1>
+            <p class="subtitle">显示本地 Rust 网关最近 120 条请求、模型映射、状态码与耗时。</p>
+          </div>
+          <button class="btn btn-sm" onclick="onClearLogs()">清空日志</button>
+        </div>
+        <div class="card" style="padding:12px 14px;">
+          <table class="log-table">
+            <thead>
+              <tr>
+                <th style="width:68px;">时间</th>
+                <th style="width:52px;">方法</th>
+                <th>路径</th>
+                <th>路由 → 目标模型</th>
+                <th style="width:54px;">状态</th>
+                <th style="width:68px;">耗时</th>
+                <th>备注</th>
+              </tr>
+            </thead>
+            <tbody id="logsBody"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+
+    <footer class="footer-bar">
+      <div class="toast" id="toast">就绪</div>
+      <div style="display:flex;gap:8px;">
+        <button class="btn" onclick="onRestartClaude()">重启 Claude Desktop</button>
+      </div>
+    </footer>
+  </main>
+
+  <!-- Add / Edit Provider Modal -->
+  <div class="modal-bg" id="provModal" onclick="if(event.target===this)closeProviderModal()">
+    <div class="modal">
+      <div class="modal-head">
+        <span id="modalTitle">编辑供应商</span>
+        <button class="btn btn-sm" style="border:none;font-size:16px;" onclick="closeProviderModal()">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="presets">
+          <button class="chip" onclick="fillPreset('moonshot_cn')">Moonshot 国内</button>
+          <button class="chip" onclick="fillPreset('moonshot_ai')">Moonshot 国际</button>
+          <button class="chip" onclick="fillPreset('deepseek')">DeepSeek</button>
+          <button class="chip" onclick="fillPreset('openrouter')">OpenRouter</button>
+        </div>
+
+        <div class="grid-2">
+          <div class="field">
+            <label>供应商名称</label>
+            <input class="input" id="mName" placeholder="如 Moonshot Kimi / DeepSeek" />
+          </div>
+          <div class="field">
+            <label>鉴权方式</label>
+            <select class="select" id="mAuth">
+              <option value="bearer">Bearer Token</option>
+              <option value="x-api-key">x-api-key</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="field">
+          <label>Anthropic Base URL</label>
+          <input class="input mono" id="mUrl" placeholder="https://api.moonshot.cn/anthropic" />
+        </div>
+
+        <div class="field">
+          <label>API Key</label>
+          <div class="input-row">
+            <input class="input mono" id="mKey" type="password" placeholder="sk-..." />
+            <button class="btn btn-sm" onclick="toggleModalKey(this)">显示</button>
+            <button class="btn btn-sm" onclick="fetchModalModels()">拉取模型</button>
+          </div>
+          <div id="mFetchedWrap" style="display:none;margin-top:6px;">
+            <div style="font-size:11px;color:var(--text-3);">点击下方模型标签一键添加：</div>
+            <div class="upstream-models" id="mFetchedList"></div>
+          </div>
+        </div>
+
+        <div class="field" style="margin-bottom:4px;">
+          <label style="display:flex;justify-content:space-between;align-items:center;">
+            <span>该供应商下的模型列表（将在 Claude Desktop 中显示）</span>
+            <button class="btn btn-sm" style="padding:2px 8px;" onclick="addModalModelRow()">+ 加一个模型</button>
+          </label>
+          <div id="mModelsList" style="display:flex;flex-direction:column;gap:6px;margin-top:4px;"></div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" id="mTestBtn" onclick="testModalProvider()">测试连通性</button>
+        <button class="btn" onclick="closeProviderModal()">取消</button>
+        <button class="btn btn-primary" onclick="saveProviderModal()">保存配置</button>
+      </div>
+    </div>
+  </div>
+
+<script>
+const invoke = window.__TAURI__.core.invoke;
+const EFFORT_SLOT_POOL = [
+  'claude-sonnet-5-6',
+  'claude-opus-5-6',
+  'claude-haiku-5-5',
+  'claude-fable-5-2',
+  'claude-sonnet-5-5',
+  'claude-sonnet-5',
+  'claude-sonnet-4-6',
+];
+
+let appConfig = null;
+let editingProvIdx = -1;
+
+function esc(s) {
+  return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+function setToast(msg, kind = '') {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.className = 'toast ' + kind;
+}
+
+function switchTab(id, btn) {
+  document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
+  document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+  document.getElementById('tab-' + id).classList.add('active');
+  btn.classList.add('active');
+  if (id === 'logs') refreshState(false);
+}
+
+function reassignSlots(routes) {
+  let slotIdx = 0;
+  return routes.map(r => {
+    const slot = EFFORT_SLOT_POOL[slotIdx % EFFORT_SLOT_POOL.length];
+    slotIdx++;
+    return { ...r, claude_route: slot };
+  });
+}
+
+function renderProviders() {
+  if (!appConfig) return;
+  const grid = document.getElementById('providerGrid');
+  const providers = appConfig.providers || [];
+  const routes = appConfig.routes || [];
+
+  grid.innerHTML = providers.map((p, idx) => {
+    const pRoutes = routes.filter(r => r.provider_id === p.id);
+    const activeRoutes = pRoutes.filter(r => r.enabled);
+    const isActive = activeRoutes.length > 0;
+    const hasKey = !!(p.api_key && p.api_key.trim());
+    const modelsHtml = pRoutes.length
+      ? pRoutes.map(r => `<span class="m-pill">${esc(r.label || r.target_model)}</span>`).join('')
+      : '<span class="m-pill" style="color:var(--text-3);">未配置模型（点编辑添加）</span>';
+
+    return `
+      <div class="prov-card ${isActive ? 'active' : ''}">
+        <div class="prov-info">
+          <div class="prov-top">
+            <span class="prov-name">${esc(p.name || p.id)}</span>
+            ${isActive ? `<span class="badge-on">使用中（${activeRoutes.length} 个模型）</span>` : '<span class="badge-off">未启用</span>'}
+            ${!hasKey ? '<span class="pill err">未填 API Key</span>' : ''}
+          </div>
+          <div class="prov-url">${esc(p.base_url || '未配置 URL')}</div>
+          <div class="prov-models">${modelsHtml}</div>
+        </div>
+        <div class="prov-actions">
+          ${isActive
+            ? `<button class="btn btn-sm" onclick="toggleProviderMix(${idx}, false)">停用</button>`
+            : `<button class="btn btn-primary btn-sm" onclick="switchExclusiveProvider(${idx})">切换到此厂商</button>
+               <button class="btn btn-sm" title="保留其他已启用厂商，同时挂载该厂商的模型" onclick="toggleProviderMix(${idx}, true)">+ 混用</button>`
+          }
+          <button class="btn btn-sm" onclick="openProviderModal(${idx})">编辑</button>
+          <button class="btn btn-sm" style="color:var(--text-3);" onclick="deleteProvider(${idx})">删除</button>
+        </div>
+      </div>`;
+  }).join('');
+}
+
+async function applyConfig(restartApp, okMsg) {
+  appConfig.routes = reassignSlots(appConfig.routes);
+  try {
+    setToast(restartApp ? '正在应用并重启 Claude Desktop…' : '正在保存配置…');
+    const msg = await invoke('apply_to_claude', { newConfig: appConfig, restartApp });
+    setToast(okMsg || msg, 'ok');
+    renderProviders();
+    setTimeout(() => refreshState(false), 1800);
+  } catch (e) {
+    setToast('操作失败：' + e, 'err');
+  }
+}
+
+async function switchExclusiveProvider(idx) {
+  const p = appConfig.providers[idx];
+  if (!p) return;
+  if (!p.api_key || !p.api_key.trim()) {
+    setToast(`请先点「编辑」为 ${p.name} 填写 API Key`, 'err');
+    openProviderModal(idx);
+    return;
+  }
+  const hasRoutes = appConfig.routes.some(r => r.provider_id === p.id);
+  if (!hasRoutes) {
+    setToast(`请先点「编辑」为 ${p.name} 添加至少一个模型`, 'err');
+    openProviderModal(idx);
+    return;
+  }
+  appConfig.routes = appConfig.routes.map(r => ({
+    ...r,
+    enabled: r.provider_id === p.id,
+  }));
+  await applyConfig(true, `已切换到 ${p.name} 并重启 Claude Desktop`);
+}
+
+async function toggleProviderMix(idx, enable) {
+  const p = appConfig.providers[idx];
+  if (!p) return;
+  if (enable && (!p.api_key || !p.api_key.trim())) {
+    setToast(`请先为 ${p.name} 填写 API Key`, 'err');
+    openProviderModal(idx);
+    return;
+  }
+  const hasRoutes = appConfig.routes.some(r => r.provider_id === p.id);
+  if (enable && !hasRoutes) {
+    setToast(`请先为 ${p.name} 添加至少一个模型`, 'err');
+    openProviderModal(idx);
+    return;
+  }
+  if (!enable) {
+    const otherEnabled = appConfig.routes.some(r => r.provider_id !== p.id && r.enabled);
+    if (!otherEnabled) {
+      setToast('至少需要保持 1 个供应商处于启用状态', 'err');
+      return;
+    }
+  }
+  appConfig.routes = appConfig.routes.map(r =>
+    r.provider_id === p.id ? { ...r, enabled: enable } : r
+  );
+  await applyConfig(true, enable ? `已将 ${p.name} 加入混用并重启 Claude Desktop` : `已停用 ${p.name} 并重启 Claude Desktop`);
+}
+
+async function deleteProvider(idx) {
+  if (appConfig.providers.length <= 1) {
+    setToast('至少需保留 1 个供应商', 'err');
+    return;
+  }
+  const p = appConfig.providers[idx];
+  appConfig.providers.splice(idx, 1);
+  appConfig.routes = appConfig.routes.filter(r => r.provider_id !== p.id);
+  if (!appConfig.routes.some(r => r.enabled) && appConfig.routes.length) {
+    appConfig.routes[0].enabled = true;
+  }
+  await applyConfig(true, `已删除供应商 ${p.name}`);
+}
+
+/* ---------- Provider Add/Edit Modal ---------- */
+function openProviderModal(idx) {
+  editingProvIdx = idx;
+  document.getElementById('mFetchedWrap').style.display = 'none';
+  if (idx >= 0) {
+    const p = appConfig.providers[idx];
+    document.getElementById('modalTitle').textContent = `编辑供应商 · ${p.name}`;
+    document.getElementById('mName').value = p.name || '';
+    document.getElementById('mUrl').value = p.base_url || '';
+    document.getElementById('mKey').value = p.api_key || '';
+    document.getElementById('mAuth').value = p.auth_scheme || 'bearer';
+    const pRoutes = appConfig.routes.filter(r => r.provider_id === p.id);
+    renderModalModels(pRoutes.length ? pRoutes : [{ target_model: '', label: '' }]);
+  } else {
+    document.getElementById('modalTitle').textContent = '添加新供应商';
+    document.getElementById('mName').value = '';
+    document.getElementById('mUrl').value = '';
+    document.getElementById('mKey').value = '';
+    document.getElementById('mAuth').value = 'bearer';
+    renderModalModels([{ target_model: '', label: '' }]);
+  }
+  document.getElementById('mKey').type = 'password';
+  document.getElementById('provModal').classList.add('open');
+}
+
+function closeProviderModal() {
+  document.getElementById('provModal').classList.remove('open');
+}
+
+function fillPreset(kind) {
+  if (kind === 'moonshot_cn') {
+    document.getElementById('mName').value = 'Moonshot Kimi (国内站)';
+    document.getElementById('mUrl').value = 'https://api.moonshot.cn/anthropic';
+    document.getElementById('mAuth').value = 'bearer';
+    renderModalModels([{ target_model: 'kimi-k3.2-flash', label: 'Kimi 3.2 Flash' }]);
+  } else if (kind === 'moonshot_ai') {
+    document.getElementById('mName').value = 'Moonshot Kimi (国际站)';
+    document.getElementById('mUrl').value = 'https://api.moonshot.ai/anthropic';
+    document.getElementById('mAuth').value = 'bearer';
+    renderModalModels([{ target_model: 'kimi-k3.2-flash', label: 'Kimi 3.2 Flash' }]);
+  } else if (kind === 'deepseek') {
+    document.getElementById('mName').value = 'DeepSeek';
+    document.getElementById('mUrl').value = 'https://api.deepseek.com/anthropic';
+    document.getElementById('mAuth').value = 'bearer';
+    renderModalModels([
+      { target_model: 'deepseek-chat', label: 'DeepSeek Chat' },
+      { target_model: 'deepseek-reasoner', label: 'DeepSeek Reasoner' },
+    ]);
+  } else if (kind === 'openrouter') {
+    document.getElementById('mName').value = 'OpenRouter';
+    document.getElementById('mUrl').value = 'https://openrouter.ai/api';
+    document.getElementById('mAuth').value = 'bearer';
+    renderModalModels([{ target_model: '', label: '' }]);
+  }
+}
+
+function toggleModalKey(btn) {
+  const inp = document.getElementById('mKey');
+  if (inp.type === 'password') { inp.type = 'text'; btn.textContent = '隐藏'; }
+  else { inp.type = 'password'; btn.textContent = '显示'; }
+}
+
+function renderModalModels(list) {
+  const box = document.getElementById('mModelsList');
+  box.innerHTML = list.map(m => `
+    <div class="input-row m-row">
+      <input class="input mono m-id" value="${esc(m.target_model || '')}" placeholder="真实模型 ID（如 deepseek-chat）" style="flex:1.2;" />
+      <input class="input m-lbl" value="${esc(m.label || '')}" placeholder="Claude 显示名" style="flex:1;" />
+      <button class="btn btn-sm" style="color:var(--text-3);" onclick="this.parentElement.remove()">×</button>
+    </div>
+  `).join('');
+}
+
+function addModalModelRow(id = '', lbl = '') {
+  const box = document.getElementById('mModelsList');
+  const div = document.createElement('div');
+  div.className = 'input-row m-row';
+  div.innerHTML = `
+    <input class="input mono m-id" value="${esc(id)}" placeholder="真实模型 ID" style="flex:1.2;" />
+    <input class="input m-lbl" value="${esc(lbl || id)}" placeholder="Claude 显示名" style="flex:1;" />
+    <button class="btn btn-sm" style="color:var(--text-3);" onclick="this.parentElement.remove()">×</button>
+  `;
+  box.appendChild(div);
+}
+
+async function fetchModalModels() {
+  const url = document.getElementById('mUrl').value.trim();
+  const key = document.getElementById('mKey').value.trim();
+  if (!url || !key) { setToast('请先填写 URL 和 API Key', 'err'); return; }
+  setToast('正在拉取模型列表…');
+  try {
+    const ids = await invoke('fetch_upstream_models', { upstreamBaseUrl: url, apiKey: key });
+    document.getElementById('mFetchedWrap').style.display = 'block';
+    document.getElementById('mFetchedList').innerHTML = ids
+      .map(id => `<span class="model-tag" onclick="pickModalModel('${esc(id)}')">+ ${esc(id)}</span>`)
+      .join('');
+    setToast(`拉取成功，共 ${ids.length} 个模型`, 'ok');
+  } catch (e) {
+    setToast('拉取失败：' + e, 'err');
+  }
+}
+
+function pickModalModel(id) {
+  const rows = Array.from(document.querySelectorAll('#mModelsList .m-row'));
+  const empty = rows.find(r => !r.querySelector('.m-id').value.trim());
+  if (empty) {
+    empty.querySelector('.m-id').value = id;
+    empty.querySelector('.m-lbl').value = id;
+  } else {
+    addModalModelRow(id, id);
+  }
+}
+
+async function testModalProvider() {
+  const url = document.getElementById('mUrl').value.trim();
+  const key = document.getElementById('mKey').value.trim();
+  const auth = document.getElementById('mAuth').value;
+  const firstId = (document.querySelector('#mModelsList .m-id')?.value || '').trim();
+  if (!url || !key || !firstId) { setToast('请先填好 URL、API Key 和至少一个模型 ID', 'err'); return; }
+  const btn = document.getElementById('mTestBtn');
+  btn.disabled = true;
+  setToast(`正在测试 ${firstId}…`);
+  try {
+    const msg = await invoke('test_connection', { upstreamBaseUrl: url, apiKey: key, authScheme: auth, targetModel: firstId });
+    setToast(msg, 'ok');
+  } catch (e) {
+    setToast('测试失败：' + e, 'err');
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function saveProviderModal() {
+  const name = document.getElementById('mName').value.trim();
+  const url = document.getElementById('mUrl').value.trim();
+  const key = document.getElementById('mKey').value.trim();
+  const auth = document.getElementById('mAuth').value;
+  if (!name || !url) { setToast('请填写供应商名称和 Base URL', 'err'); return; }
+
+  const models = [];
+  document.querySelectorAll('#mModelsList .m-row').forEach(r => {
+    const tid = r.querySelector('.m-id').value.trim();
+    const lbl = r.querySelector('.m-lbl').value.trim();
+    if (tid) models.push({ target_model: tid, label: lbl || tid });
+  });
+
+  let pid;
+  let wasEnabled = false;
+  if (editingProvIdx >= 0) {
+    pid = appConfig.providers[editingProvIdx].id;
+    wasEnabled = appConfig.routes.some(r => r.provider_id === pid && r.enabled);
+    appConfig.providers[editingProvIdx] = { id: pid, name, base_url: url, api_key: key, auth_scheme: auth };
+    appConfig.routes = appConfig.routes.filter(r => r.provider_id !== pid);
+  } else {
+    pid = 'prov_' + Date.now().toString(36);
+    appConfig.providers.push({ id: pid, name, base_url: url, api_key: key, auth_scheme: auth });
+  }
+
+  for (const m of models) {
+    appConfig.routes.push({
+      claude_route: 'claude-sonnet-5-6',
+      provider_id: pid,
+      target_model: m.target_model,
+      label: m.label,
+      enabled: wasEnabled,
+    });
+  }
+
+  closeProviderModal();
+  await applyConfig(wasEnabled, wasEnabled ? `已更新 ${name} 并同步到 Claude Desktop` : `已保存供应商 ${name}（点“切换到此厂商”或“+ 混用”即可启用）`);
+}
+
+/* ---------- Advanced & Logs ---------- */
+async function saveAdvancedSettings() {
+  if (!appConfig) return;
+  appConfig.pdf_mode = document.getElementById('pdfMode').value;
+  appConfig.pdf_max_image_pages = parseInt(document.getElementById('pdfMaxPages').value, 10) || 12;
+  try {
+    const msg = await invoke('save_and_reload', { newConfig: appConfig });
+    setToast(msg, 'ok');
+    refreshState(false);
+  } catch (e) {
+    setToast('保存失败：' + e, 'err');
+  }
+}
+
+async function onPickFreePort() {
+  try {
+    const port = await invoke('pick_free_port');
+    document.getElementById('listenPort').value = port;
+    setToast(`已检测到空闲端口 ${port}，点“应用端口并重启 Claude Desktop”生效`, 'ok');
+  } catch (e) {
+    setToast('获取空闲端口失败：' + e, 'err');
+  }
+}
+
+async function onApplyPort() {
+  if (!appConfig) return;
+  const p = parseInt(document.getElementById('listenPort').value, 10);
+  if (!Number.isInteger(p) || p < 1024 || p > 65535) {
+    setToast('端口必须在 1024 到 65535 之间', 'err');
+    return;
+  }
+  const btn = document.getElementById('btnApplyPort');
+  btn.disabled = true;
+  appConfig.listen_port = p;
+  try {
+    setToast(`正在切换网关端口至 ${p} 并同步重启 Claude Desktop…`);
+    const msg = await invoke('apply_to_claude', { newConfig: appConfig, restartApp: true });
+    setToast(`端口已切换至 127.0.0.1:${p}（${msg}）`, 'ok');
+    setTimeout(() => refreshState(false), 1800);
+  } catch (e) {
+    setToast('切换端口失败：' + e, 'err');
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function renderLogs(logs) {
+  const tb = document.getElementById('logsBody');
+  if (!logs || !logs.length) {
+    tb.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--text-3);padding:18px;">暂无转发记录</td></tr>';
+    return;
+  }
+  tb.innerHTML = logs.map(l => `
+    <tr>
+      <td>${esc(l.time)}</td>
+      <td>${esc(l.method)}</td>
+      <td style="max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(l.path)}</td>
+      <td>${esc(l.requested_model)} → <b>${esc(l.target_model)}</b></td>
+      <td class="${l.status >= 200 && l.status < 300 ? 'code-ok' : 'code-err'}">${l.status}</td>
+      <td>${l.latency_ms} ms</td>
+      <td>${esc(l.note)}</td>
+    </tr>
+  `).join('');
+}
+
+let gwRunning = true;
+async function refreshState(populate = true) {
+  try {
+    const st = await invoke('get_state');
+    gwRunning = !!st.gateway_running;
+    const gwEl = document.getElementById('stGateway');
+    gwEl.textContent = gwRunning ? '运行中' : '已停止';
+    gwEl.className = 'pill ' + (gwRunning ? 'ok' : 'err');
+    document.getElementById('stPort').textContent = '127.0.0.1:' + st.active_port;
+    document.getElementById('btnToggleGw').textContent = gwRunning ? '停止网关' : '启动网关';
+
+    const clEl = document.getElementById('stClaude');
+    clEl.textContent = st.claude_running ? '运行中' : '未启动';
+    clEl.className = 'pill ' + (st.claude_running ? 'ok' : 'err');
+    document.getElementById('chkAutostart').checked = !!st.autostart;
+    renderLogs(st.logs);
+
+    if (populate) {
+      appConfig = st.config;
+      document.getElementById('pdfMode').value = appConfig.pdf_mode || 'text_and_images';
+      document.getElementById('pdfMaxPages').value = appConfig.pdf_max_image_pages || 12;
+      document.getElementById('listenPort').value = appConfig.listen_port || 18789;
+      renderProviders();
+    }
+  } catch (e) {
+    setToast('读取状态失败：' + e, 'err');
+  }
+}
+
+async function onToggleGateway() {
+  try {
+    const running = await invoke('toggle_gateway', { enable: !gwRunning });
+    setToast(running ? 'Rust 网关已启动' : 'Rust 网关已停止', 'ok');
+    refreshState(false);
+  } catch (e) { setToast('操作失败：' + e, 'err'); }
+}
+
+async function onToggleAutostart(enable) {
+  try {
+    const ok = await invoke('toggle_autostart', { enable });
+    setToast(ok ? '已开启 Windows 开机静默自启' : '已关闭开机自启', 'ok');
+  } catch (e) { setToast('设置自启失败：' + e, 'err'); refreshState(false); }
+}
+
+async function onRestartClaude() {
+  setToast('正在重启 Claude Desktop…');
+  try {
+    const msg = await invoke('restart_claude_only');
+    setToast(msg, 'ok');
+    setTimeout(() => refreshState(false), 1800);
+  } catch (e) { setToast('重启失败：' + e, 'err'); }
+}
+
+async function onClearLogs() {
+  await invoke('clear_logs');
+  refreshState(false);
+}
+
+refreshState(true);
+setInterval(() => refreshState(false), 2000);
+</script>
+</body>
+</html>
